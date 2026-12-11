@@ -1,71 +1,109 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { displayTitle, nextDate, parseChecklist } from '../lib/extract';
-import { formatRemaining, formatWhen } from '../lib/time';
+import { formatAgo, formatRemaining, formatWhen } from '../lib/time';
 import type { Note } from '../lib/types';
-import { useTheme } from '../theme';
+import { fonts, radius, type as typeStyles, useTheme } from '../theme';
+import { Pill, PressableScale } from './ui';
 
 type Props = { note: Note; now: number; onPress: () => void };
+
+const CHECK_LINE = /^\s*[-*]\s*\[( |x|X)\]/;
 
 export function NoteCard({ note, now, onPress }: Props) {
   const t = useTheme();
   const title = displayTitle(note);
-  const preview = note.body
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .filter((l) => l !== title && l.replace(/^#+\s*/, '') !== title)
-    .slice(0, 3)
+  const tint = t.noteColors[note.color ?? 'paper'].bg;
+  const isPaper = (note.color ?? 'paper') === 'paper';
+
+  const lines = note.body.split('\n').map((l) => l.trim());
+  const preview = lines
+    .filter((l) => l && !CHECK_LINE.test(l))
+    .filter((l) => l.replace(/^#+\s*/, '') !== title)
+    .slice(0, 5)
     .join('\n');
   const checklist = parseChecklist(note.body);
   const done = checklist.filter((c) => c.done).length;
-  const upcoming = note.trashedAt === null ? nextDate(note.body, new Date(now)) : null;
+  const live = note.trashedAt === null;
+  const upcoming = live ? nextDate(note.body, new Date(now)) : null;
+  const expiring = live && note.expiresAt !== null;
 
   return (
-    <Pressable
+    <PressableScale
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={`Open note ${title}`}
-      style={({ pressed }) => [
+      style={[
         styles.card,
-        { backgroundColor: t.surface, borderColor: note.pinned ? t.accent : t.border, opacity: pressed ? 0.85 : 1 },
+        { backgroundColor: tint },
+        isPaper ? t.shadow : null,
+        t.dark || !isPaper ? { borderWidth: StyleSheet.hairlineWidth, borderColor: t.hairline } : null,
       ]}
     >
-      <Text style={[styles.title, { color: t.text }]} numberOfLines={1}>
-        {note.pinned ? '📌 ' : ''}
-        {title}
-      </Text>
+      {expiring || upcoming ? (
+        <View style={styles.pills}>
+          {expiring ? (
+            <Pill icon="hourglass-outline" label={formatRemaining(note.expiresAt! - now)} fg={t.amber} bg={t.amberWash} />
+          ) : null}
+          {upcoming ? <Pill icon="calendar-outline" label={formatWhen(upcoming)} fg={t.blue} bg={t.blueWash} /> : null}
+        </View>
+      ) : null}
+
+      <View style={styles.titleRow}>
+        <Text style={[typeStyles.cardTitle, { color: t.ink, flex: 1 }]} numberOfLines={3}>
+          {title}
+        </Text>
+        {note.pinned ? <Ionicons name="pin" size={14} color={t.accent} style={{ marginTop: 4 }} /> : null}
+      </View>
+
       {preview ? (
-        <Text style={[styles.preview, { color: t.textMuted }]} numberOfLines={3}>
+        <Text style={[styles.preview, { color: t.inkSoft }]} numberOfLines={5}>
           {preview}
         </Text>
       ) : null}
-      <View style={styles.meta}>
-        {note.expiresAt !== null && note.trashedAt === null ? (
-          <Badge text={`⏳ ${formatRemaining(note.expiresAt - now)}`} bg={t.timerSoft} fg={t.timer} />
-        ) : null}
-        {upcoming ? <Badge text={`📅 ${formatWhen(upcoming)}`} bg={t.dateSoft} fg={t.date} /> : null}
-        {checklist.length > 0 ? (
-          <Badge text={`☑ ${done}/${checklist.length}`} bg={t.surfaceAlt} fg={t.textMuted} />
-        ) : null}
-      </View>
-    </Pressable>
-  );
-}
 
-function Badge({ text, bg, fg }: { text: string; bg: string; fg: string }) {
-  return (
-    <View style={[styles.badge, { backgroundColor: bg }]}>
-      <Text style={[styles.badgeText, { color: fg }]}>{text}</Text>
-    </View>
+      {checklist.length > 0 ? (
+        <View style={{ gap: 6 }}>
+          {checklist.slice(0, 3).map((c) => (
+            <View key={c.line} style={styles.checkRow}>
+              <Ionicons
+                name={c.done ? 'checkmark-circle' : 'ellipse-outline'}
+                size={16}
+                color={c.done ? t.green : t.faint}
+              />
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.checkText,
+                  { color: c.done ? t.muted : t.inkSoft, textDecorationLine: c.done ? 'line-through' : 'none' },
+                ]}
+              >
+                {c.text}
+              </Text>
+            </View>
+          ))}
+          <View style={[styles.track, { backgroundColor: t.fill }]}>
+            <View style={[styles.fill, { backgroundColor: t.green, width: `${(done / checklist.length) * 100}%` }]} />
+          </View>
+          <Text style={[typeStyles.caption, { color: t.muted }]}>
+            {done}/{checklist.length} done{checklist.length > 3 ? ` · ${checklist.length - 3} more` : ''}
+          </Text>
+        </View>
+      ) : null}
+
+      <Text style={[typeStyles.caption, { color: t.faint }]}>{formatAgo(now - note.updatedAt)}</Text>
+    </PressableScale>
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 14, borderWidth: 1, padding: 14, gap: 6 },
-  title: { fontSize: 16, fontWeight: '700' },
-  preview: { fontSize: 14, lineHeight: 20 },
-  meta: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  badge: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 3 },
-  badgeText: { fontSize: 12, fontWeight: '600' },
+  card: { borderRadius: radius.lg, padding: 16, gap: 10 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  titleRow: { flexDirection: 'row', gap: 6 },
+  preview: { fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
+  checkRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  checkText: { fontFamily: fonts.regular, fontSize: 14, flex: 1 },
+  track: { height: 4, borderRadius: 2, overflow: 'hidden', marginTop: 2 },
+  fill: { height: 4, borderRadius: 2 },
 });

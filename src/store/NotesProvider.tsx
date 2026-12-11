@@ -33,7 +33,9 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   const [now, setNow] = useState(() => Date.now());
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef<Note[]>(notes);
-  latest.current = notes;
+  useEffect(() => {
+    latest.current = notes;
+  }, [notes]);
 
   // Load once.
   useEffect(() => {
@@ -47,9 +49,17 @@ export function NotesProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Save shortly after each change; flush when the app goes to background.
+  // Never write before the stored notes have loaded, or an early flush would
+  // replace them with the empty starting list.
+  const loadedRef = useRef(false);
+  useEffect(() => {
+    loadedRef.current = ready;
+  }, [ready]);
+
   const flush = useCallback(() => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
+    if (!loadedRef.current) return Promise.resolve();
     return AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(latest.current));
   }, []);
 
@@ -59,24 +69,24 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     saveTimer.current = setTimeout(flush, 400);
   }, [notes, ready, flush]);
 
+  // Clock: expire self-destructing notes and refresh due state.
+  const tick = useCallback(() => {
+    const t = Date.now();
+    setNow(t);
+    setNotes((prev) => sweep(prev, t));
+  }, []);
+
   useEffect(() => {
+    const id = setInterval(tick, 60 * 1000);
     const sub = AppState.addEventListener('change', (s) => {
       if (s !== 'active') flush();
       else tick();
     });
-    return () => sub.remove();
-  }, [flush]);
-
-  // Clock: expire self-destructing notes and refresh due state.
-  const tick = () => {
-    const t = Date.now();
-    setNow(t);
-    setNotes((prev) => sweep(prev, t));
-  };
-  useEffect(() => {
-    const id = setInterval(tick, 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [flush, tick]);
 
   const api = useMemo<NotesApi>(() => {
     const patch = (id: string, f: (n: Note) => Note) =>

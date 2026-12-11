@@ -1,33 +1,75 @@
-import { router, Stack } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Chip } from '../components/Chip';
 import { NoteCard } from '../components/NoteCard';
-import { nextDate } from '../lib/extract';
+import { ResurfaceHero } from '../components/ResurfaceHero';
+import { Glass, haptic, IconButton, PressableScale, Segmented } from '../components/ui';
+import { nextDate, parseChecklist } from '../lib/extract';
 import { type Filter, matchesQuery, sortForList } from '../lib/notes';
 import { dueNotes } from '../lib/resurface';
 import { DAY } from '../lib/time';
 import type { Note } from '../lib/types';
 import { useNotes } from '../store/NotesProvider';
-import { useTheme } from '../theme';
+import { fonts, noOutline, radius, type as typeStyles, useTheme } from '../theme';
 
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: 'all', label: 'Notes' },
-  { key: 'upcoming', label: '📅 Upcoming' },
-  { key: 'expiring', label: '⏳ Self-destructing' },
-  { key: 'archive', label: 'Archive' },
-  { key: 'trash', label: 'Trash' },
-];
-
-const EMPTY: Record<Filter, string> = {
-  all: 'Nothing here yet. Type a thought above — it saves the moment you press enter.',
-  upcoming: 'Write “dentist friday 3pm” or “call Sam tomorrow” in any note and it shows up here.',
-  expiring: 'Give a note a lifespan (parking spot, door code, shopping list) and it cleans itself up.',
-  archive: 'Notes you mark “Done with it” during Resurface rest here.',
-  trash: 'Trash is empty. Deleted and expired notes stay here for 30 days.',
+const TITLES: Record<Filter, string> = {
+  all: 'Notes',
+  upcoming: 'Upcoming',
+  expiring: 'Fleeting',
+  archive: 'Archive',
+  trash: 'Trash',
 };
+
+const EMPTY: Record<Filter, { icon: 'leaf-outline' | 'calendar-outline' | 'hourglass-outline' | 'archive-outline' | 'trash-outline'; title: string; text: string }> = {
+  all: {
+    icon: 'leaf-outline',
+    title: 'A quiet page',
+    text: 'Type a thought in the bar below. It saves the moment you press enter.',
+  },
+  upcoming: {
+    icon: 'calendar-outline',
+    title: 'Nothing on the horizon',
+    text: 'Write “dentist friday 3pm” or “call Sam tomorrow” in any note and it lands here.',
+  },
+  expiring: {
+    icon: 'hourglass-outline',
+    title: 'No fleeting notes',
+    text: 'Give a note a lifespan (a parking spot, a door code) and it tidies itself away.',
+  },
+  archive: {
+    icon: 'archive-outline',
+    title: 'Archive is empty',
+    text: 'Notes you mark as done while resurfacing rest here.',
+  },
+  trash: {
+    icon: 'trash-outline',
+    title: 'Trash is empty',
+    text: 'Deleted and expired notes wait here for 30 days.',
+  },
+};
+
+const WEEKDAY = new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+/** Rough card height so the two masonry columns come out even. */
+function weight(n: Note, now: number): number {
+  const checks = parseChecklist(n.body).length;
+  const pills = (n.expiresAt !== null ? 1 : 0) + (nextDate(n.body, new Date(now)) ? 1 : 0);
+  return 3 + Math.min(n.body.length, 220) / 45 + Math.min(checks, 3) * 1.2 + (checks ? 2 : 0) + (pills ? 1.3 : 0) + n.title.length / 18;
+}
 
 export default function Home() {
   const t = useTheme();
@@ -36,7 +78,8 @@ export default function Home() {
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [capture, setCapture] = useState('');
-  const [tempCapture, setTempCapture] = useState(false);
+  const [fleeting, setFleeting] = useState(false);
+  const scrollY = useState(() => new Animated.Value(0))[0];
 
   const due = useMemo(() => dueNotes(notes, now), [notes, now]);
 
@@ -67,9 +110,7 @@ export default function Home() {
           .map(([n]) => n);
         break;
       case 'expiring':
-        list = notes
-          .filter((n) => n.trashedAt === null && n.expiresAt !== null)
-          .sort((a, b) => a.expiresAt! - b.expiresAt!);
+        list = notes.filter((n) => n.trashedAt === null && n.expiresAt !== null).sort((a, b) => a.expiresAt! - b.expiresAt!);
         break;
       case 'archive':
         list = sortForList(notes.filter((n) => n.trashedAt === null && n.archived));
@@ -81,14 +122,26 @@ export default function Home() {
     return list.filter((n) => matchesQuery(n, query));
   }, [notes, filter, query, now]);
 
-  const saveCapture = () => {
-    const body = capture.trim();
-    if (!body) return;
-    add({ body, expiresAt: tempCapture ? Date.now() + DAY : null });
-    setCapture('');
-  };
+  const columns = useMemo(() => {
+    const cols: [Note[], Note[]] = [[], []];
+    const h = [0, 0];
+    for (const n of visible) {
+      const c = h[0] <= h[1] ? 0 : 1;
+      cols[c].push(n);
+      h[c] += weight(n, now);
+    }
+    return cols;
+  }, [visible, now]);
 
-  const newNote = () => {
+  const hasText = capture.trim().length > 0;
+
+  const onPrimary = () => {
+    if (hasText) {
+      add({ body: capture.trim(), expiresAt: fleeting ? Date.now() + DAY : null });
+      setCapture('');
+      haptic.success();
+      return;
+    }
     const note = add({});
     router.push(`/note/${note.id}`);
   };
@@ -101,156 +154,180 @@ export default function Home() {
     );
   }
 
+  const compactOpacity = scrollY.interpolate({ inputRange: [70, 110], outputRange: [0, 1], extrapolate: 'clamp' });
+  const empty = EMPTY[filter];
+
   return (
-    <View style={{ flex: 1, backgroundColor: t.bg }}>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <Pressable
-              onPress={() => router.push('/settings')}
-              accessibilityRole="button"
-              accessibilityLabel="Settings and backup"
-              hitSlop={12}
-              style={styles.headerBtn}
-            >
-              <Text style={{ fontSize: 22, color: t.text }}>⚙︎</Text>
-            </Pressable>
-          ),
-        }}
-      />
-      <FlatList
-        data={visible}
-        keyExtractor={(n) => n.id}
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: t.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <Animated.ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={[styles.list, { paddingBottom: insets.bottom + 96 }]}
-        ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={[styles.capture, { backgroundColor: t.surface, borderColor: t.border }]}>
-              <TextInput
-                value={capture}
-                onChangeText={setCapture}
-                onSubmitEditing={saveCapture}
-                placeholder="Dump a thought… (enter saves)"
-                placeholderTextColor={t.textMuted}
-                returnKeyType="done"
-                submitBehavior="submit"
-                style={[styles.captureInput, { color: t.text }]}
-                accessibilityLabel="Quick capture"
-              />
-              <Pressable
-                onPress={() => setTempCapture((v) => !v)}
-                accessibilityRole="switch"
-                accessibilityState={{ checked: tempCapture }}
-                accessibilityLabel="Make this a self-destructing note that lasts one day"
-                hitSlop={6}
-                style={[
-                  styles.tempToggle,
-                  { backgroundColor: tempCapture ? t.timerSoft : 'transparent', borderColor: tempCapture ? t.timer : t.border },
-                ]}
-              >
-                <Text style={{ color: tempCapture ? t.timer : t.textMuted, fontWeight: '700', fontSize: 12 }}>⏳ 24h</Text>
-              </Pressable>
-              <Pressable
-                onPress={saveCapture}
-                accessibilityRole="button"
-                accessibilityLabel="Save quick note"
-                style={[styles.captureBtn, { backgroundColor: capture.trim() ? t.accent : t.surfaceAlt }]}
-              >
-                <Text style={{ color: capture.trim() ? t.accentText : t.textMuted, fontWeight: '700' }}>Save</Text>
-              </Pressable>
-            </View>
-
-            {due.length > 0 ? (
-              <Pressable
-                onPress={() => router.push('/review')}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.banner, { backgroundColor: t.accentSoft, opacity: pressed ? 0.8 : 1 }]}
-              >
-                <Text style={[styles.bannerTitle, { color: t.text }]}>
-                  🔁 {due.length === 1 ? '1 note is' : `${due.length} notes are`} back for a look
-                </Text>
-                <Text style={{ color: t.textMuted, fontSize: 13 }}>
-                  Old ideas resurface on a schedule so they don't get buried. Tap to review →
-                </Text>
-              </Pressable>
-            ) : null}
-
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search"
-              placeholderTextColor={t.textMuted}
-              style={[styles.search, { backgroundColor: t.surfaceAlt, color: t.text }]}
-              accessibilityLabel="Search notes"
-              clearButtonMode="while-editing"
-            />
-
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
-              {FILTERS.map((f) => (
-                <Chip
-                  key={f.key}
-                  label={`${f.label}${counts[f.key] ? ` ${counts[f.key]}` : ''}`}
-                  onPress={() => setFilter(f.key)}
-                  bg={filter === f.key ? t.text : t.surface}
-                  fg={filter === f.key ? t.bg : t.text}
-                  border={filter === f.key ? t.text : t.border}
-                  accessibilityLabel={`Show ${f.label}`}
-                />
-              ))}
-            </ScrollView>
-          </View>
-        }
-        ListEmptyComponent={
-          <Text style={[styles.empty, { color: t.textMuted }]}>
-            {query ? 'No notes match that search.' : EMPTY[filter]}
-          </Text>
-        }
-        renderItem={({ item }) => <NoteCard note={item} now={now} onPress={() => router.push(`/note/${item.id}`)} />}
-      />
-
-      <Pressable
-        onPress={newNote}
-        accessibilityRole="button"
-        accessibilityLabel="New note"
-        style={({ pressed }) => [
-          styles.fab,
-          { backgroundColor: t.accent, bottom: insets.bottom + 20, opacity: pressed ? 0.85 : 1 },
-        ]}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], { useNativeDriver: Platform.OS !== 'web' })}
+        scrollEventThrottle={16}
+        contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 120 }}
       >
-        <Text style={[styles.fabText, { color: t.accentText }]}>＋</Text>
-      </Pressable>
-    </View>
+        {/* Large title */}
+        <View style={styles.hero}>
+          <View style={styles.topRow}>
+            <Text style={[typeStyles.eyebrow, { color: t.muted }]}>{WEEKDAY.format(new Date(now))}</Text>
+            <IconButton icon="options-outline" label="Settings and backup" onPress={() => router.push('/settings')} size={38} />
+          </View>
+          <Text style={[typeStyles.display, { color: t.ink }]} accessibilityRole="header">
+            {TITLES[filter]}
+            {filter === 'all' ? <Text style={{ color: t.accent }}>.</Text> : null}
+          </Text>
+        </View>
+
+        <View style={[styles.search, { backgroundColor: t.fill }]}>
+          <Ionicons name="search" size={17} color={t.muted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search your notes"
+            placeholderTextColor={t.faint}
+            style={[styles.searchInput, { color: t.ink }, noOutline]}
+            accessibilityLabel="Search notes"
+            returnKeyType="search"
+          />
+          {query ? (
+            <Pressable onPress={() => setQuery('')} hitSlop={10} accessibilityLabel="Clear search">
+              <Ionicons name="close-circle" size={18} color={t.faint} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        {filter === 'all' && due.length > 0 && !query ? (
+          <View style={styles.pad}>
+            <ResurfaceHero due={due} onPress={() => router.push('/review')} />
+          </View>
+        ) : null}
+
+        <View style={{ marginTop: 18, marginBottom: 14 }}>
+          <Segmented
+            value={filter}
+            onChange={setFilter}
+            items={[
+              { key: 'all', label: 'All', count: counts.all },
+              { key: 'upcoming', label: 'Upcoming', count: counts.upcoming },
+              { key: 'expiring', label: 'Fleeting', count: counts.expiring },
+              { key: 'archive', label: 'Archive', count: counts.archive },
+              { key: 'trash', label: 'Trash', count: counts.trash },
+            ]}
+          />
+        </View>
+
+        {visible.length === 0 ? (
+          <View style={styles.empty}>
+            <View style={[styles.emptyIcon, { backgroundColor: t.fill }]}>
+              <Ionicons name={query ? 'search' : empty.icon} size={30} color={t.muted} />
+            </View>
+            <Text style={[typeStyles.title, { color: t.ink, fontSize: 28, textAlign: 'center' }]}>
+              {query ? 'No matches' : empty.title}
+            </Text>
+            <Text style={[typeStyles.small, { color: t.muted, textAlign: 'center' }]}>
+              {query ? 'Try fewer or different words.' : empty.text}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.masonry}>
+            {columns.map((col, ci) => (
+              <View key={ci} style={styles.column}>
+                {col.map((n) => (
+                  <NoteCard key={n.id} note={n} now={now} onPress={() => router.push(`/note/${n.id}`)} />
+                ))}
+              </View>
+            ))}
+          </View>
+        )}
+      </Animated.ScrollView>
+
+      {/* Compact title that fades in on scroll */}
+      <Animated.View pointerEvents="none" style={[styles.compact, { opacity: compactOpacity }]}>
+        <Glass style={[styles.compactBar, { paddingTop: insets.top }]} intensity={60}>
+          <Text style={[typeStyles.label, { color: t.ink, fontSize: 16 }]}>{TITLES[filter]}</Text>
+        </Glass>
+      </Animated.View>
+
+      {/* Capture dock */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[t.dark ? 'rgba(12,11,10,0)' : 'rgba(245,242,236,0)', t.bg]}
+        style={[styles.fade, { height: insets.bottom + 110 }]}
+      />
+      <View style={[styles.dockWrap, { bottom: insets.bottom + 14 }]}>
+        <Glass style={[styles.dock, t.shadowLg]} intensity={70}>
+          <TextInput
+            value={capture}
+            onChangeText={setCapture}
+            onSubmitEditing={onPrimary}
+            placeholder={fleeting ? 'A fleeting thought (24h)…' : 'Capture a thought…'}
+            placeholderTextColor={t.faint}
+            returnKeyType="done"
+            submitBehavior="submit"
+            style={[styles.dockInput, { color: t.ink }, noOutline]}
+            accessibilityLabel="Quick capture"
+          />
+          <Pressable
+            onPress={() => {
+              haptic.tap();
+              setFleeting((v) => !v);
+            }}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: fleeting }}
+            accessibilityLabel="Fleeting: the note self-destructs after 24 hours"
+            hitSlop={6}
+            style={[styles.fleet, { backgroundColor: fleeting ? t.amberWash : 'transparent' }]}
+          >
+            <Ionicons name="hourglass-outline" size={18} color={fleeting ? t.amber : t.muted} />
+          </Pressable>
+          <PressableScale
+            onPress={onPrimary}
+            scaleTo={0.9}
+            accessibilityRole="button"
+            accessibilityLabel={hasText ? 'Save quick note' : 'New note'}
+            style={[styles.primary, { backgroundColor: hasText ? t.accent : t.ink }]}
+          >
+            <Ionicons name={hasText ? 'arrow-up' : 'add'} size={24} color={hasText ? t.onAccent : t.bg} />
+          </PressableScale>
+        </Glass>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  headerBtn: { paddingHorizontal: 8, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  list: { padding: 16 },
-  header: { gap: 12, marginBottom: 12 },
-  capture: { flexDirection: 'row', alignItems: 'center', borderRadius: 14, borderWidth: 1, paddingLeft: 14, paddingRight: 6, gap: 6 },
-  captureInput: { flex: 1, minWidth: 0, fontSize: 16, minHeight: 52 },
-  tempToggle: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 8, minHeight: 36, justifyContent: 'center' },
-  captureBtn: { borderRadius: 10, paddingHorizontal: 14, minHeight: 40, justifyContent: 'center' },
-  banner: { borderRadius: 14, padding: 14, gap: 4 },
-  bannerTitle: { fontSize: 15, fontWeight: '700' },
-  search: { borderRadius: 12, paddingHorizontal: 14, minHeight: 44, fontSize: 15 },
-  filters: { gap: 8, paddingRight: 8 },
-  empty: { textAlign: 'center', fontSize: 15, lineHeight: 22, paddingHorizontal: 24, paddingTop: 40 },
-  fab: {
-    position: 'absolute',
-    right: 20,
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+  hero: { paddingHorizontal: 20, marginBottom: 14 },
+  topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  pad: { paddingHorizontal: 16 },
+  search: {
+    marginHorizontal: 20,
+    marginBottom: 18,
+    height: 44,
+    borderRadius: radius.md,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOpacity: 0.2,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
+    gap: 8,
+    paddingHorizontal: 14,
   },
-  fabText: { fontSize: 30, lineHeight: 34, fontWeight: '400' },
+  searchInput: { flex: 1, minWidth: 0, fontFamily: fonts.regular, fontSize: 16, height: 44 },
+  masonry: { flexDirection: 'row', paddingHorizontal: 16, gap: 12 },
+  column: { flex: 1, gap: 12 },
+  empty: { alignItems: 'center', paddingHorizontal: 40, paddingTop: 48, gap: 10 },
+  emptyIcon: { width: 72, height: 72, borderRadius: 36, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+  compact: { position: 'absolute', top: 0, left: 0, right: 0 },
+  compactBar: { alignItems: 'center', justifyContent: 'center', paddingBottom: 12, borderWidth: 0 },
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  dockWrap: { position: 'absolute', left: 16, right: 16 },
+  dock: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: radius.pill,
+    paddingLeft: 20,
+    paddingRight: 6,
+    height: 62,
+    gap: 4,
+  },
+  dockInput: { flex: 1, minWidth: 0, fontFamily: fonts.regular, fontSize: 16, height: 50 },
+  fleet: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  primary: { width: 50, height: 50, borderRadius: 25, alignItems: 'center', justifyContent: 'center' },
 });

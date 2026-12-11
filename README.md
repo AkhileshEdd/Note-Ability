@@ -17,14 +17,15 @@ Most note apps are good at taking notes in and bad at bringing them back out, so
 
 There's also an **Upcoming** view, which collects every note that mentions a future date and sorts them by that date, so a notes app can also work as a light planner. Checklists (`- [ ] item`) can be ticked off from inside the note, and each card shows progress such as `2/5`.
 
-## Screens
+## Design
 
-- **Home**: quick capture, a banner when notes are due to resurface, search, and filters (Notes, Upcoming, Self-destructing, Archive, Trash).
-- **Note**: editor with buttons to add a checkbox or a `[[link]]`, plus smart actions, the checklist, connected notes, and lifespan and resurface controls.
-- **Resurface**: one card at a time with a progress bar.
-- **Settings and backup**: export, import, empty Trash, and how the app works.
+- **Typography:** an editorial serif (Instrument Serif) for titles, set against Inter for interface text, on warm paper tones with a single ember accent. Light and dark themes follow the system setting.
+- **Home:** a large-title header with today's date, and a two-column grid of note cards, each with its own colour and pills for countdowns and dates. When notes are due, a dark **Resurface** card fans them out like a hand of cards. A frosted **capture bar** floats at the bottom: type and send, switch on ⏳ for a note that lasts 24 hours, or tap ＋ for a full note.
+- **Note:** a full-page editor with a floating toolbar (checkbox, link, lifespan, colour). "Noticed in your note" shows tiles for detected dates, calls, emails and links. Checklists and connected notes appear as grouped lists. A bottom sheet holds colour, lifespan, resurfacing, archive and delete.
+- **Resurface:** a stack of swipeable cards. Swipe right to keep and left for tomorrow, or use the round buttons for Later, Done and Silence.
+- **Settings:** a privacy card with stats, plus grouped rows for backup, storage and how the app works.
 
-Light and dark themes follow the system setting.
+Buttons respond to touch with a slight spring and haptic feedback.
 
 ## Running it
 
@@ -35,6 +36,7 @@ npm install
 npm start            # then press "a" for an Android emulator or scan the QR code with Expo Go
 npm test             # unit tests for the date parser, resurfacing, lifespan and backup logic
 npm run typecheck
+npx expo lint
 ```
 
 ### Building an Android APK
@@ -51,14 +53,14 @@ Or build locally with Android Studio installed: `npx expo run:android`.
 ```
 src/
   app/                 Expo Router screens (index, note/[id], review, settings)
-  components/          NoteCard, Chip
+  components/          NoteCard, ResurfaceHero, ui (Glass, PressableScale, Segmented, Sheet…)
   lib/                 pure logic, unit-tested
     extract.ts         dates and times, links, phones, emails, checklists, [[links]]
     resurface.ts       spaced resurfacing schedule
     lifespan.ts        self-destruct and Trash retention
     notes.ts           create, search, sort, backup and merge
   store/NotesProvider  state plus AsyncStorage persistence
-  theme.ts             light and dark palettes
+  theme.ts             design tokens: colours, fonts, type scale, radii, shadows
 ```
 
 Built with Expo SDK 58, React Native 0.88 and TypeScript.

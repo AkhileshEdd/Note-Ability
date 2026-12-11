@@ -5,6 +5,9 @@ export type Resurface = {
   nextAt: number;
 };
 
+export const NOTE_COLORS = ['paper', 'sage', 'sky', 'lilac', 'peach', 'butter'] as const;
+export type NoteColor = (typeof NOTE_COLORS)[number];
+
 export type Note = {
   id: string;
   title: string;
@@ -19,6 +22,8 @@ export type Note = {
   resurface: Resurface | null;
   /** When the note went to Trash; null while it is live. */
   trashedAt: number | null;
+  /** Card tint. Missing in notes made before colours existed: treat as 'paper'. */
+  color?: NoteColor;
 };
 
 export type ReviewAction = 'keep' | 'snooze' | 'done' | 'stop';
